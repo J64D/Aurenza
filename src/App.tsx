@@ -249,8 +249,7 @@ function App() {
     <div className={`erp-shell${dark ? " dark" : ""}`}>
       <aside className={`sidebar${mobileNav ? " sidebar-open" : ""}`}>
         <div className="brand">
-          <div className="brand-symbol"><Boxes size={19} strokeWidth={2.2} /></div>
-          <div className="brand-name"><strong>Aurenza</strong><span>ERP</span><small>Powered for <b>J64D</b></small></div>
+          <img className="brand-logo" src="/brand/aurenza-logo.png" alt="Aurenza ERP" />
           <button className="icon-btn mobile-close" onClick={() => setMobileNav(false)} aria-label="Fechar menu"><X size={18} /></button>
         </div>
         <button className="company-switch" onClick={() => notify("Workspace: Ateliê Norte")}><span className="company-icon"><Building2 size={16} /></span><span className="company-copy"><strong>Ateliê Norte</strong><small>Plano profissional</small></span><ChevronDown size={15} /></button>
