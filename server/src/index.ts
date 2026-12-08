@@ -5,7 +5,10 @@ import { Redis } from "ioredis";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { calculateStockChange } from "./inventory.js";
+import { loadLocalEnvironment } from "./load-local-env.js";
 import { movementInput, orderInput, productInput, supplierInput } from "./validation.js";
+
+loadLocalEnvironment();
 
 const port = Number(process.env.PORT || 4000);
 const databaseUrl = process.env.DATABASE_URL;
