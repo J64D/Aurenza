@@ -1,5 +1,6 @@
 import cors from "cors";
 import express, { type ErrorRequestHandler, type NextFunction, type Request, type Response } from "express";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { Redis } from "ioredis";
 import { Pool, type PoolClient } from "pg";
@@ -69,6 +70,23 @@ const app = express();
 app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
 app.use(express.json({ limit: "64kb" }));
+
+const writeRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Limite de gravações excedido. Tente novamente em 15 minutos." },
+  keyGenerator: (request) => {
+    const clientIp = request.get("CF-Connecting-IP")?.trim()
+      || request.ip
+      || request.socket.remoteAddress
+      || "127.0.0.1";
+    return ipKeyGenerator(clientIp);
+  },
+  skip: (request) => ["GET", "HEAD", "OPTIONS"].includes(request.method),
+});
+app.use("/api/v1", writeRequestLimiter);
 
 app.get("/api/v1/health", asyncRoute(async (_request, response) => {
   await pool.query("SELECT 1");
