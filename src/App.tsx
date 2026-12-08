@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft, ArrowDownRight, ArrowLeftRight, ArrowRight, ArrowUpRight,
   Bell, Boxes, Building2, CalendarDays, Check, ChevronDown, ChevronLeft,
@@ -13,6 +13,43 @@ type Supplier = { id: string; name: string; contact: string; email: string; cate
 type Movement = { id: string; productId: string; product: string; sku: string; type: "Entrada" | "Saída" | "Ajuste"; quantity: number; date: string; reason: string; user: string };
 type Order = { id: string; supplier: string; product: string; productId: string; quantity: number; total: number; date: string; status: "Recebido" | "Aguardando" | "Em trânsito" };
 type ModalType = "product" | "supplier" | "movement" | "order" | null;
+
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "http://localhost:4000").replace(/\/+$/, "");
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...init?.headers },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || `Falha na API (${response.status})`);
+  }
+  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+}
+
+const fromApiProduct = (row: any, suppliers: Supplier[]): Product => ({
+  id: row.id, sku: row.sku, name: row.name, category: row.category,
+  supplier: row.supplier || suppliers.find((item) => item.id === row.supplierId)?.name || "Sem fornecedor",
+  cost: Number(row.cost), price: Number(row.price), stock: Number(row.stock),
+  minimum: Number(row.minimumStock), unit: row.unit || "un",
+});
+const fromApiSupplier = (row: any): Supplier => ({
+  id: row.id, name: row.name, contact: row.contactName, email: row.email,
+  category: row.category, products: Number(row.productCount || 0),
+  initials: row.name.split(/\s+/).slice(0, 2).map((part: string) => part[0]).join("").toUpperCase(),
+});
+const fromApiMovement = (row: any): Movement => ({
+  id: row.id, productId: row.productId, product: row.product, sku: row.sku,
+  type: row.type === "IN" ? "Entrada" : "Saída", quantity: Number(row.quantity),
+  date: new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(row.createdAt)),
+  reason: row.reason, user: row.createdBy || "Sistema",
+});
+const fromApiOrder = (row: any): Order => ({
+  id: row.orderNumber, supplier: row.supplier, product: row.product, productId: row.productId,
+  quantity: Number(row.quantity), total: Number(row.total ?? Number(row.unitCost) * Number(row.quantity)),
+  date: new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(row.createdAt)),
+  status: row.status === "RECEIVED" ? "Recebido" : row.status === "IN_TRANSIT" ? "Em trânsito" : "Aguardando",
+});
 
 const initialProducts: Product[] = [
   { id: "p1", sku: "TEC-001", name: "Monitor UltraWide 29”", category: "Eletrônicos", supplier: "Nexa Distribuidora", cost: 849, price: 1199, stock: 42, minimum: 15, unit: "un" },
@@ -78,6 +115,26 @@ function App() {
   const [toast, setToast] = useState("");
   const [pageIndex, setPageIndex] = useState(1);
   const [sortByName, setSortByName] = useState(true);
+  const [apiConnected, setApiConnected] = useState<boolean | null>(null);
+
+  async function loadFromApi() {
+    try {
+      const [productRows, supplierRows, movementRows, orderRows] = await Promise.all([
+        apiRequest<any[]>("/api/v1/products"), apiRequest<any[]>("/api/v1/suppliers"),
+        apiRequest<any[]>("/api/v1/stock-movements"), apiRequest<any[]>("/api/v1/purchase-orders"),
+      ]);
+      const nextSuppliers = supplierRows.map(fromApiSupplier);
+      setSuppliers(nextSuppliers);
+      setProducts(productRows.map((row) => fromApiProduct(row, nextSuppliers)));
+      setMovements(movementRows.map(fromApiMovement));
+      setOrders(orderRows.map(fromApiOrder));
+      setApiConnected(true);
+    } catch {
+      setApiConnected(false);
+    }
+  }
+
+  useEffect(() => { void loadFromApi(); }, []);
 
   const lowStock = products.filter((product) => product.stock <= product.minimum);
   const stockValue = products.reduce((sum, product) => sum + product.cost * product.stock, 0);
@@ -98,64 +155,78 @@ function App() {
     window.setTimeout(() => setToast(""), 2700);
   }
 
-  function saveProduct(data: { name: string; sku: string; category: string; supplier: string; cost: number; price: number; stock: number; minimum: number }) {
+  async function saveProduct(data: { name: string; sku: string; category: string; supplier: string; cost: number; price: number; stock: number; minimum: number }) {
     if (products.some((product) => product.sku.toLocaleLowerCase() === data.sku.toLocaleLowerCase())) {
       notify("Já existe um produto com esse SKU");
       return;
     }
-    const product: Product = { ...data, id: `p${Date.now()}`, unit: "un" };
-    setProducts((current) => [product, ...current]);
-    setSuppliers((current) => current.map((item) => item.name === data.supplier ? { ...item, products: item.products + 1 } : item));
-    if (data.stock > 0) setMovements((current) => [{ id: `MOV-${Date.now()}`, productId: product.id, product: product.name, sku: product.sku, type: "Entrada", quantity: data.stock, date: "Agora", reason: "Cadastro inicial", user: "Júlia Santos" }, ...current]);
+    try {
+      const supplierId = suppliers.find((item) => item.name === data.supplier)?.id;
+      await apiRequest("/api/v1/products", { method: "POST", body: JSON.stringify({ sku: data.sku, name: data.name, category: data.category, supplierId, cost: data.cost, price: data.price, stock: data.stock, minimumStock: data.minimum }) });
+      await loadFromApi();
+    } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível salvar o produto"); return; }
     setModal(null);
     setPage("Produtos");
     setPageIndex(1);
     notify(`Produto ${data.sku} cadastrado`);
   }
 
-  function saveSupplier(data: { name: string; contact: string; email: string; category: string }) {
-    const supplier: Supplier = { ...data, id: `f${Date.now()}`, products: 0, initials: data.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() };
-    setSuppliers((current) => [supplier, ...current]);
+  async function saveSupplier(data: { name: string; contact: string; email: string; category: string }) {
+    try {
+      await apiRequest("/api/v1/suppliers", { method: "POST", body: JSON.stringify({ name: data.name, contactName: data.contact, email: data.email, category: data.category }) });
+      await loadFromApi();
+    } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível salvar o fornecedor"); return; }
     setModal(null);
     setPage("Fornecedores");
     notify(`${data.name} adicionado aos fornecedores`);
   }
 
-  function saveMovement(data: { productId: string; type: "Entrada" | "Saída"; quantity: number; reason: string }) {
+  async function saveMovement(data: { productId: string; type: "Entrada" | "Saída"; quantity: number; reason: string }) {
     const product = products.find((item) => item.id === data.productId);
     if (!product) return;
     if (data.type === "Saída" && data.quantity > product.stock) {
       notify(`Saldo insuficiente: há ${product.stock} ${product.unit} disponíveis`);
       return;
     }
-    const nextStock = product.stock + (data.type === "Entrada" ? data.quantity : -data.quantity);
-    setProducts((current) => current.map((item) => item.id === product.id ? { ...item, stock: nextStock } : item));
-    setMovements((current) => [{ id: `MOV-${Date.now()}`, productId: product.id, product: product.name, sku: product.sku, type: data.type, quantity: data.quantity, date: "Agora", reason: data.reason, user: "Júlia Santos" }, ...current]);
-    setModal(null);
-    setPage("Movimentações");
-    notify(`${data.type} registrada · saldo atualizado para ${nextStock} ${product.unit}`);
+    const type = data.type === "Entrada" ? "IN" : "OUT";
+    try {
+      const movement = await apiRequest<{ stock: number }>("/api/v1/stock-movements", { method: "POST", body: JSON.stringify({ productId: data.productId, type, quantity: data.quantity, reason: data.reason, createdBy: "Júlia Santos" }) });
+      await loadFromApi();
+      setModal(null); setPage("Movimentações");
+      notify(`${data.type} registrada · saldo atualizado para ${movement.stock} ${product.unit}`);
+      return;
+    } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível registrar a movimentação"); return; }
   }
 
-  function saveOrder(data: { productId: string; supplier: string; quantity: number }) {
+  async function saveOrder(data: { productId: string; supplier: string; quantity: number }) {
     const product = products.find((item) => item.id === data.productId);
     if (!product) return;
-    const order: Order = { id: `PC-${210 + orders.length}`, supplier: data.supplier, product: product.name, productId: product.id, quantity: data.quantity, total: product.cost * data.quantity, date: new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), status: "Aguardando" };
-    setOrders((current) => [order, ...current]);
+    const supplierId = suppliers.find((item) => item.name === data.supplier)?.id;
+    if (!supplierId) { notify("Selecione um fornecedor cadastrado"); return; }
+    let orderNumber = "";
+    try {
+      const createdOrder = await apiRequest<{ orderNumber: string }>("/api/v1/purchase-orders", { method: "POST", body: JSON.stringify({ productId: data.productId, supplierId, quantity: data.quantity }) });
+      orderNumber = createdOrder.orderNumber;
+      await loadFromApi();
+    } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível criar o pedido"); return; }
     setModal(null);
     setPage("Compras");
-    notify(`Pedido ${order.id} criado`);
+    notify(orderNumber ? `Pedido ${orderNumber} criado` : "Pedido criado");
   }
 
-  function receiveOrder(order: Order) {
+  async function receiveOrder(order: Order) {
     if (order.status === "Recebido") return;
     const product = products.find((item) => item.id === order.productId);
     if (!product) {
       notify("Produto do pedido não foi encontrado");
       return;
     }
-    setProducts((current) => current.map((item) => item.id === product.id ? { ...item, stock: item.stock + order.quantity } : item));
-    setMovements((current) => [{ id: `MOV-${Date.now()}`, productId: product.id, product: product.name, sku: product.sku, type: "Entrada", quantity: order.quantity, date: "Agora", reason: `Recebimento do pedido ${order.id}`, user: "Júlia Santos" }, ...current]);
-    setOrders((current) => current.map((item) => item.id === order.id ? { ...item, status: "Recebido" } : item));
+    try {
+      const row = (await apiRequest<any[]>("/api/v1/purchase-orders")).find((item) => item.orderNumber === order.id);
+      if (!row) { notify("Pedido não encontrado na API"); return; }
+      await apiRequest(`/api/v1/purchase-orders/${row.id}/receive`, { method: "POST" });
+      await loadFromApi();
+    } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível receber o pedido"); return; }
     notify(`${order.id} recebido · estoque atualizado`);
   }
 
@@ -205,6 +276,9 @@ function App() {
         </header>
 
         <div className="page-content">
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10, fontSize: 12, color: apiConnected ? "#24936e" : apiConnected === false ? "#a17a27" : "#7d8492" }} role="status">
+            {apiConnected ? "● API conectada · dados persistidos" : apiConnected === false ? "● API indisponível · dados demonstrativos" : "Conectando à API…"}
+          </div>
           <PageHeading page={page} lowCount={lowStock.length} onAction={openModal} onExport={exportProducts} />
           {page === "Visão geral" && <Dashboard products={products} lowStock={lowStock} stockValue={stockValue} movements={movements} orders={orders} suppliers={suppliers} onNavigate={setPage} />}
           {page === "Produtos" && <ProductsPage products={visibleProducts} allCount={filteredProducts.length} lowStockCount={lowStock.length} search={search} setSearch={setSearch} category={category} setCategory={setCategory} pageIndex={pageIndex} pages={pages} setPageIndex={setPageIndex} sortByName={sortByName} setSortByName={setSortByName} onCreate={() => openModal("product")} onMovement={() => openModal("movement")} />}

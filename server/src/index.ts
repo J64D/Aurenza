@@ -4,6 +4,8 @@ import helmet from "helmet";
 import { Redis } from "ioredis";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
+import { calculateStockChange } from "./inventory.js";
+import { movementInput, orderInput, productInput, supplierInput } from "./validation.js";
 
 const port = Number(process.env.PORT || 4000);
 const databaseUrl = process.env.DATABASE_URL;
@@ -59,38 +61,6 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   if (!result.success) throw new HttpError(400, result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
   return result.data;
 }
-
-const supplierInput = z.object({
-  name: z.string().trim().min(2).max(160),
-  contactName: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().max(254),
-  category: z.string().trim().min(2).max(80),
-});
-
-const productInput = z.object({
-  sku: z.string().trim().min(2).max(40).transform((value) => value.toUpperCase()),
-  name: z.string().trim().min(2).max(180),
-  category: z.string().trim().min(2).max(80),
-  supplierId: z.string().uuid().optional(),
-  cost: z.number().nonnegative(),
-  price: z.number().nonnegative(),
-  stock: z.number().int().nonnegative().default(0),
-  minimumStock: z.number().int().nonnegative().default(0),
-});
-
-const movementInput = z.object({
-  productId: z.string().uuid(),
-  type: z.enum(["IN", "OUT"]),
-  quantity: z.number().int().positive(),
-  reason: z.string().trim().min(2).max(240),
-  createdBy: z.string().trim().min(2).max(120).default("Júlia Santos"),
-});
-
-const orderInput = z.object({
-  supplierId: z.string().uuid(),
-  productId: z.string().uuid(),
-  quantity: z.number().int().positive(),
-});
 
 const app = express();
 app.use(helmet());
@@ -197,7 +167,9 @@ app.post("/api/v1/stock-movements", asyncRoute(async (request, response) => {
     if (!productResult.rowCount) throw new HttpError(404, "Product not found");
     const currentStock = Number(productResult.rows[0].stock);
     if (input.type === "OUT" && input.quantity > currentStock) throw new HttpError(409, `Insufficient stock: ${currentStock} units available`);
-    const nextStock = input.type === "IN" ? currentStock + input.quantity : currentStock - input.quantity;
+    const stockChange = calculateStockChange(currentStock, input.type, input.quantity);
+    if (!stockChange.ok) throw new HttpError(409, `Insufficient stock: ${currentStock} units available`);
+    const nextStock = stockChange.stock;
     await client.query("UPDATE products SET stock = $1, updated_at = now() WHERE id = $2", [nextStock, input.productId]);
     const result = await client.query(
       `INSERT INTO stock_movements (product_id, type, quantity, reason, created_by)
