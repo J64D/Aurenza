@@ -6,6 +6,10 @@ O Aurenza é um projeto de ERP criado por **J64D** para demonstrar uma experiên
 
 Este repositório está público no GitHub **como parte do portfólio de J64D**. A interface funciona como demonstração independente; a API e o banco de dados são disponibilizados para explorar a arquitetura e os fluxos de backend.
 
+## Captura do painel
+
+![Painel Aurenza ERP](screenshots/dashboard.png)
+
 ## O que dá para explorar
 
 - **Visão geral:** indicadores operacionais e alertas de estoque baixo.
