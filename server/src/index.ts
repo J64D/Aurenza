@@ -7,7 +7,7 @@ import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { calculateStockChange } from "./inventory.js";
 import { loadLocalEnvironment } from "./load-local-env.js";
-import { movementInput, orderInput, productInput, supplierInput } from "./validation.js";
+import { movementInput, orderInput, productInput, productUpdateInput, supplierInput, supplierUpdateInput } from "./validation.js";
 
 loadLocalEnvironment();
 
@@ -131,6 +131,10 @@ app.get("/api/v1/products", asyncRoute(async (request, response) => {
 app.post("/api/v1/products", asyncRoute(async (request, response) => {
   const input = parse(productInput, request.body);
   const openingStock = input.stock ?? 0;
+  if (input.supplierId) {
+    const supplier = await pool.query("SELECT id FROM suppliers WHERE id = $1", [input.supplierId]);
+    if (!supplier.rowCount) throw new HttpError(404, "Supplier not found");
+  }
   const product = await inTransaction(async (client) => {
     const result = await client.query(
       `INSERT INTO products (sku, name, category, supplier_id, cost, price, stock, minimum_stock)
@@ -148,6 +152,27 @@ app.post("/api/v1/products", asyncRoute(async (request, response) => {
   });
   await invalidateProductsCache();
   response.status(201).json(product);
+}));
+
+app.patch("/api/v1/products/:id", asyncRoute(async (request, response) => {
+  const input = parse(productUpdateInput, request.body);
+  if (input.supplierId) {
+    const supplier = await pool.query("SELECT id FROM suppliers WHERE id = $1", [input.supplierId]);
+    if (!supplier.rowCount) throw new HttpError(404, "Supplier not found");
+  }
+  const result = await pool.query(
+    `UPDATE products SET sku = COALESCE($1, sku), name = COALESCE($2, name),
+       category = COALESCE($3, category), supplier_id = COALESCE($4, supplier_id),
+       cost = COALESCE($5, cost), price = COALESCE($6, price),
+       minimum_stock = COALESCE($7, minimum_stock), updated_at = now()
+     WHERE id = $8
+     RETURNING id, sku, name, category, supplier_id AS "supplierId", cost, price, stock,
+       minimum_stock AS "minimumStock", updated_at AS "updatedAt"`,
+    [input.sku, input.name, input.category, input.supplierId, input.cost, input.price, input.minimumStock, request.params.id],
+  );
+  if (!result.rowCount) throw new HttpError(404, "Product not found");
+  await invalidateProductsCache();
+  response.json(result.rows[0]);
 }));
 
 app.get("/api/v1/suppliers", asyncRoute(async (_request, response) => {
@@ -169,6 +194,21 @@ app.post("/api/v1/suppliers", asyncRoute(async (request, response) => {
     [input.name, input.contactName, input.email, input.category],
   );
   response.status(201).json(result.rows[0]);
+}));
+
+app.patch("/api/v1/suppliers/:id", asyncRoute(async (request, response) => {
+  const input = parse(supplierUpdateInput, request.body);
+  const result = await pool.query(
+    `UPDATE suppliers SET name = COALESCE($1, name), contact_name = COALESCE($2, contact_name),
+       email = COALESCE($3, email), category = COALESCE($4, category)
+     WHERE id = $5
+     RETURNING id, name, contact_name AS "contactName", email, category`,
+    [input.name, input.contactName, input.email, input.category, request.params.id],
+  );
+  if (!result.rowCount) throw new HttpError(404, "Supplier not found");
+  const count = await pool.query("SELECT COUNT(*)::int AS count FROM products WHERE supplier_id = $1", [request.params.id]);
+  await invalidateProductsCache();
+  response.json({ ...result.rows[0], productCount: count.rows[0].count });
 }));
 
 app.get("/api/v1/stock-movements", asyncRoute(async (_request, response) => {
@@ -233,6 +273,19 @@ app.post("/api/v1/purchase-orders", asyncRoute(async (request, response) => {
     return result.rows[0] as Record<string, unknown>;
   });
   response.status(201).json(order);
+}));
+
+app.post("/api/v1/purchase-orders/:id/ship", asyncRoute(async (request, response) => {
+  const result = await pool.query(
+    "UPDATE purchase_orders SET status = 'IN_TRANSIT' WHERE id = $1 AND status = 'PENDING' RETURNING id, order_number AS \"orderNumber\", status",
+    [request.params.id],
+  );
+  if (!result.rowCount) {
+    const existing = await pool.query("SELECT status FROM purchase_orders WHERE id = $1", [request.params.id]);
+    if (!existing.rowCount) throw new HttpError(404, "Purchase order not found");
+    throw new HttpError(409, `Purchase order cannot be shipped from ${existing.rows[0].status}`);
+  }
+  response.json(result.rows[0]);
 }));
 
 app.post("/api/v1/purchase-orders/:id/receive", asyncRoute(async (request, response) => {

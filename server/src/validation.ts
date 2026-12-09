@@ -7,6 +7,10 @@ export const supplierInput = z.object({
   category: z.string().trim().min(2).max(80),
 });
 
+export const supplierUpdateInput = supplierInput
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, "Informe ao menos um campo para atualizar");
+
 export const productInput = z.object({
   sku: z.string().trim().min(2).max(40).transform((value) => value.toUpperCase()),
   name: z.string().trim().min(2).max(180),
@@ -17,6 +21,11 @@ export const productInput = z.object({
   stock: z.number().int().nonnegative().default(0),
   minimumStock: z.number().int().nonnegative().default(0),
 });
+
+export const productUpdateInput = productInput
+  .omit({ stock: true })
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, "Informe ao menos um campo para atualizar");
 
 export const movementInput = z.object({
   productId: z.string().uuid(),
