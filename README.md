@@ -95,3 +95,9 @@ Este projeto é publicado para apresentação de portfólio. Nos termos da plata
 Qualquer utilização além do permitido pela plataforma — incluindo venda do projeto, de partes dele ou de versões modificadas — requer autorização prévia e expressa de J64D. Componentes de terceiros continuam sujeitos às respectivas licenças.
 
 Para solicitar autorização, entre em contato com **J64D** pelo perfil ou pelos canais associados a este portfólio.
+
+## Limitações conhecidas
+
+- Painel sem login (demonstração pública) — autenticação é o próximo passo antes de dados reais de cliente.
+- API no plano gratuito hiberna após inatividade; primeira requisição pode levar ~50s.
+- Decisões arquiteturais documentadas em [docs/adr/0001-arquitetura-e-decisoes.md](docs/adr/0001-arquitetura-e-decisoes.md).
